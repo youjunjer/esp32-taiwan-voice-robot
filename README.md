@@ -2,6 +2,8 @@
 
 **五、六年級｜3 小時 Codex 闖關課**　[🤖 學生圖解](docs/workshop-3h.md) · [🖨️ 三頁闖關護照](docs/robot-passport.pdf) · [16 組提示詞](docs/codex-16.md) · [課程 PowerPoint](slides/ESP32-Codex-3h.pptx) · [講師手冊](docs/instructor-3h.md)
 
+**[🤖 下載學生版 AGENTS.md](https://raw.githubusercontent.com/youjunjer/esp32-taiwan-voice-robot/workshop-3h/student/AGENTS.md)**　老師只要將[這一份檔案](student/AGENTS.md)存到學生的獨立空資料夾，保留檔名 AGENTS.md。用 Codex 開啟該資料夾，開新對話說「開始闖關」。
+
 學生兩人一組，從空資料夾開始，用 Codex 檢查 Windows 環境、開發 Arduino 韌體與 Python 程式，最後展示自己的語音機器人。這個分支的原始碼供講師示範與排錯，請將學生作品放在另一個目錄。帳號、金鑰及連線由老師管理，學生預設只在班內展示。
 
 | 上課時間 | 實作 | 驗收 |
