@@ -1,5 +1,24 @@
 #include <Arduino.h>
 #include <ESP_I2S.h>
+#include <esp32-hal-rgb-led.h>
+
+// U7 WS2812B. Only write when the state changes, never per audio frame.
+constexpr int LED_PIN = 48;
+char ledState = 0;
+
+void indicate(char state) {
+  if (state == ledState) return;
+  ledState = state;
+  switch (state) {
+    case 'G': rgbLedWrite(LED_PIN, 0, 18, 0); break;    // ready
+    case 'B': rgbLedWrite(LED_PIN, 0, 3, 28); break;    // voice
+    case 'Y': rgbLedWrite(LED_PIN, 24, 10, 0); break;   // waiting
+    case 'W': rgbLedWrite(LED_PIN, 18, 0, 24); break;   // web
+    case 'C': rgbLedWrite(LED_PIN, 0, 18, 16); break;   // playback
+    case 'R': rgbLedWrite(LED_PIN, 22, 0, 0); break;    // error
+    default:  rgbLedWrite(LED_PIN, 0, 0, 0);
+  }
+}
 
 // xiaozhi v1.5.6 bread-compact-wifi-lcd, separate I2S buses
 constexpr int MIC_WS = 4, MIC_BCLK = 5, MIC_DATA = 6;
@@ -86,6 +105,7 @@ bool playbackTest(int ch) {
 }
 
 void setup() {
+  indicate('O');
   Serial.setRxBufferSize(8192);
   Serial.begin(115200);
   delay(500);
@@ -95,6 +115,7 @@ void setup() {
   amp.setPins(AMP_BCLK, AMP_WS, AMP_DATA);
   ready = mic.begin(I2S_MODE_STD, RATE, I2S_DATA_BIT_WIDTH_32BIT, I2S_SLOT_MODE_STEREO)
        && amp.begin(I2S_MODE_STD, RATE, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO);
+  if (!ready) indicate('R');
   Serial.println(ready ? "READY c=channels t=tones m=meter l/r=record and play" : "I2S INIT ERROR");
 }
 
@@ -103,7 +124,9 @@ void loop() {
   int cmd = Serial.read();
   if (cmd == 'v') {
     Serial.println("USB-VOICE-1");
+    indicate('Y');
     voiceBridge();
+    if (ledState != 'O') indicate('R');
     Serial.flush();
     Serial.updateBaudRate(115200);
     Serial.setTimeout(1000);
@@ -141,15 +164,19 @@ void voiceBridge() {
     if (!Serial.available()) { delay(1); continue; }
     int op = Serial.read();
     last = millis();
-    if (op == 'Q') break;
+    if (op == 'Q') { indicate('O'); break; }
+    if (op == 'I') { Serial.write(ledState); continue; }
+    if (op == 'W' || op == 'Y' || op == 'R') { indicate(op); continue; }
     if (op >= '1' && op <= '4') {
       playbackGain = 1 << (op - '1');
       Serial.write('K');
     } else if (op == '?') {
+      indicate('G');
       bool down = digitalRead(0) == LOW;
       if (!down) armed = true;
       Serial.write(down && armed ? 'B' : '.');
     } else if (op == 'S') {
+      indicate('G');
       // Stream only while the local client renews its two-second lease.
       for (int i = 0; i < 6; ++i) if (!receiveFrame()) return;
       bool stop = false;
@@ -157,6 +184,7 @@ void voiceBridge() {
         while (Serial.available()) {
           int control = Serial.read();
           if (control == 'H') last = millis();
+          else if (control == 'V') indicate('B');
           else { stop = true; break; }
         }
         if (stop) break;
@@ -165,8 +193,10 @@ void voiceBridge() {
         Serial.write('A');
         Serial.write((uint8_t*)mono, sizeof(mono));
       }
+      indicate('Y');
       Serial.write('E');
     } else if (op == 'M' || op == 'F') {
+      indicate('B');
       armed = false;
       // Discard stale DMA frames before taking new samples.
       for (int i = 0; i < 6; ++i) if (!receiveFrame()) return;
@@ -177,8 +207,10 @@ void voiceBridge() {
         Serial.write('A');
         Serial.write((uint8_t*)mono, sizeof(mono));
       }
+      indicate('Y');
       Serial.write('E');
     } else if (op == 'P') {
+      indicate('C');
       if (Serial.readBytes((char*)mono, sizeof(mono)) != sizeof(mono)) return;
       for (int i = 0; i < N; ++i)
         outputFrame[i*2] = outputFrame[i*2+1] = mono[i] * playbackGain / 8;
@@ -187,6 +219,7 @@ void voiceBridge() {
     } else if (op == 'D') {
       memset(outputFrame, 0, sizeof(outputFrame));
       for (int i = 0; i < 6; ++i) if (!sendFrame()) return;
+      indicate('G');
       Serial.write('K');
     } else return;
   }

@@ -72,6 +72,7 @@ class Board:
         link.baudrate = 460800
         time.sleep(.12)
         self.pressed()
+        self.link.write(b"Y")
 
     def read(self, n=1):
         data = self.link.read(n)
@@ -235,7 +236,7 @@ def reply(ws, search):
             return
 
 
-def speech_turn(frames, vad, connected, *, less_sensitive=True):
+def speech_turn(frames, vad, connected, *, less_sensitive=True, on_voice=None):
     """Gate locally, retaining at most 320 ms of pre-roll. Frames are 20 ms."""
     history = deque(maxlen=16)
     # Tighten only the onset gate. Preserve the end-of-turn detector.
@@ -257,6 +258,8 @@ def speech_turn(frames, vad, connected, *, less_sensitive=True):
             if sum(votes) < required:
                 continue
             active = True
+            if on_voice:
+                on_voice()
             remaining = 1000 - len(history)
             print("偵測到人聲，收音中…", flush=True)
             yield from history
@@ -272,7 +275,7 @@ def speech_turn(frames, vad, connected, *, less_sensitive=True):
 def hands_free(board, ws, less_sensitive):
     with closing(board.stream()) as frames:
         yield from speech_turn(frames, webrtcvad.Vad(2), lambda: ws.close_code is None,
-                               less_sensitive=less_sensitive)
+                               less_sensitive=less_sensitive, on_voice=lambda: board.link.write(b"V"))
     board.drain()
     print("等候 AI 回答…", flush=True)
 
@@ -283,7 +286,14 @@ def chat(board, key, push_to_talk, search_enabled):
     with connect(url, additional_headers={"Authorization": "Bearer " + key},
                  open_timeout=15, close_timeout=3, compression=None) as ws:
         configure(ws, os.getenv("OPENAI_REALTIME_VOICE", "marin"), search_enabled)
-        search = (lambda query: web_lookup.lookup(query, key)) if search_enabled else None
+        def search_web(query):
+            board.link.write(b"W")
+            try:
+                return web_lookup.lookup(query, key)
+            finally:
+                board.link.write(b"Y")
+
+        search = search_web if search_enabled else None
         print("自動網路搜尋已啟用" if search_enabled else "網路搜尋已關閉", flush=True)
         less_sensitive = os.getenv("VAD_SENSITIVITY", "low").lower() != "normal"
         if not push_to_talk:
@@ -341,7 +351,15 @@ def main():
                     board.play([audioop.mul(data, 2, 8)])
                     print("離線回放完成。")
                 else:
-                    chat(board, key, args.push_to_talk, not args.no_search)
+                    try:
+                        chat(board, key, args.push_to_talk, not args.no_search)
+                    except KeyboardInterrupt:
+                        link.write(b"Q")
+                        raise
+                    except Exception:
+                        if link.is_open:
+                            link.write(b"R")
+                        raise
                 link.write(b"Q")
             return
         except (StreamInterrupted, serial.SerialException):

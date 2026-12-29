@@ -55,7 +55,10 @@ class RealtimeTest(unittest.TestCase):
         # Reject a short burst, retain onset, allow a pause, then end the turn.
         prefix = [voice]*7 + [silent]*50 + [b"\x2d\x00"*320]*25 + [silent]*50
         words = [voice]*10 + [silent]*15 + [voice]*20
-        output = turn(prefix + words + [silent]*40)
+        on_voice = Mock()
+        output = list(speech_turn(prefix + words + [silent]*40, Detector(),
+                                  lambda: True, on_voice=on_voice))
+        on_voice.assert_called_once_with()
         self.assertEqual(output, [silent]*8 + words + [silent]*33)
         normal = speech_turn(prefix + words + [silent]*40, Detector(), lambda: True,
                              less_sensitive=False)
