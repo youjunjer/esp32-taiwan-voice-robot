@@ -59,9 +59,14 @@ class RealtimeTest(unittest.TestCase):
         output = list(speech_turn(prefix + words + [silent]*40, Detector(),
                                   lambda: True, on_voice=on_voice))
         on_voice.assert_called_once_with()
-        self.assertEqual(output, [silent]*8 + words + [silent]*33)
+        self.assertEqual(output, [silent]*6 + words + [silent]*33)
+        for background in ([voice]*9, [bytes([65, 0])*320]*20):
+            frames = background + [silent]*50 + words + [silent]*40
+            self.assertEqual(turn(frames), [silent]*6 + words + [silent]*33)
+            low = speech_turn(frames, Detector(), lambda: True, sensitivity="low")
+            self.assertEqual(next(low), background[0])
         normal = speech_turn(prefix + words + [silent]*40, Detector(), lambda: True,
-                             less_sensitive=False)
+                             sensitivity="normal")
         self.assertEqual(next(normal), voice)
         self.assertEqual(len(turn([voice]*1100)), 1000)
         with self.assertRaises(RuntimeError):
