@@ -235,10 +235,12 @@ def reply(ws, search):
             return
 
 
-def speech_turn(frames, vad, connected):
+def speech_turn(frames, vad, connected, *, less_sensitive=True):
     """Gate locally, retaining at most 320 ms of pre-roll. Frames are 20 ms."""
     history = deque(maxlen=16)
-    votes = deque(maxlen=8)
+    # Tighten only the onset gate. Preserve the end-of-turn detector.
+    window, required, floor, ratio = (12, 8, 55, 2.4) if less_sensitive else (8, 5, 32, 1.8)
+    votes = deque(maxlen=window)
     active = False
     quiet = 0
     noise = 18.0
@@ -251,8 +253,8 @@ def speech_turn(frames, vad, connected):
             if not speech:
                 noise += 0.03 * (min(rms, 150) - noise)
             history.append(frame)
-            votes.append(speech and rms >= max(32, 1.8 * noise))
-            if sum(votes) < 5:
+            votes.append(speech and rms >= max(floor, ratio * noise))
+            if sum(votes) < required:
                 continue
             active = True
             remaining = 1000 - len(history)
@@ -267,9 +269,10 @@ def speech_turn(frames, vad, connected):
     raise RuntimeError("麥克風串流意外結束")
 
 
-def hands_free(board, ws):
+def hands_free(board, ws, less_sensitive):
     with closing(board.stream()) as frames:
-        yield from speech_turn(frames, webrtcvad.Vad(2), lambda: ws.close_code is None)
+        yield from speech_turn(frames, webrtcvad.Vad(2), lambda: ws.close_code is None,
+                               less_sensitive=less_sensitive)
     board.drain()
     print("等候 AI 回答…", flush=True)
 
@@ -282,6 +285,9 @@ def chat(board, key, push_to_talk, search_enabled):
         configure(ws, os.getenv("OPENAI_REALTIME_VOICE", "marin"), search_enabled)
         search = (lambda query: web_lookup.lookup(query, key)) if search_enabled else None
         print("自動網路搜尋已啟用" if search_enabled else "網路搜尋已關閉", flush=True)
+        less_sensitive = os.getenv("VAD_SENSITIVITY", "low").lower() != "normal"
+        if not push_to_talk:
+            print("VAD 靈敏度：較低" if less_sensitive else "VAD 靈敏度：一般")
         mode = "按住 BOOT 說話" if push_to_talk else "免按鍵模式，請直接說話"
         print(f"{model} 已連線。{mode}。Ctrl+C 結束。", flush=True)
         while True:
@@ -293,7 +299,7 @@ def chat(board, key, push_to_talk, search_enabled):
                 print("收音中…")
                 frames = board.capture()
             else:
-                frames = hands_free(board, ws)
+                frames = hands_free(board, ws, less_sensitive)
             board.play(speech_gain(answer(ws, frames, search)))
             if not push_to_talk:
                 time.sleep(.25)  # let loudspeaker reverberation decay
