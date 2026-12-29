@@ -3,6 +3,9 @@ import base64
 import json
 import threading
 import unittest
+from unittest.mock import Mock
+from realtime import reply
+from web_lookup import summarize
 
 from websockets.sync.server import serve
 from websockets.sync.client import connect
@@ -10,6 +13,35 @@ from realtime import PCM, answer, configure, send, speech_gain, speech_turn
 
 
 class RealtimeTest(unittest.TestCase):
+    def test_search_then_audio(self):
+        ws = Mock()
+        tool = {"type": "function_call", "call_id": "a", "name": "lookup_web",
+                "arguments": json.dumps({"query": "Taipei weather"})}
+        ws.recv.side_effect = [json.dumps(e) for e in [
+            {"type": "response.done", "response": {"status": "completed", "output": [tool]}},
+            {"type": "response.output_audio.delta", "delta": "AAAAAA=="},
+            {"type": "response.done", "response": {"status": "completed"}},
+        ]]
+        search = Mock(return_value={"summary": "demo", "sources": [{"domain": "example.org"}]})
+        self.assertTrue(b"".join(reply(ws, search)))
+        search.assert_called_once_with("Taipei weather")
+        events = [json.loads(c.args[0]) for c in ws.send.call_args_list]
+        self.assertEqual(events[1]["item"]["call_id"], "a")
+        self.assertEqual(events[2]["response"]["tool_choice"], "none")
+
+    def test_require_web_sources(self):
+        data = {"status": "completed", "output": [
+            {"type": "web_search_call", "status": "completed"},
+            {"type": "message", "content": [{"type": "output_text", "text": "demo",
+                                              "annotations": []}]}
+        ]}
+        self.assertIn("error", summarize(data))
+        data["output"][0]["action"] = {"sources": [{"url": "https://example.net/"}]}
+        self.assertFalse(summarize(data)["inline_citations"])
+        data["output"][1]["content"][0]["annotations"].append(
+            {"type": "url_citation", "url": "https://example.org/weather"})
+        self.assertEqual(summarize(data)["sources"][0]["domain"], "example.org")
+
     def test_local_detection(self):
         class Detector:
             def is_speech(self, data, rate):

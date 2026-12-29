@@ -15,6 +15,7 @@ import time
 from urllib.parse import urlencode
 
 import serial
+import web_lookup
 from dotenv import load_dotenv, set_key
 from websockets.sync.client import connect
 from websockets.exceptions import WebSocketException
@@ -49,6 +50,10 @@ def speech_gain(chunks):
         yield audioop.mul(buf, 2, min(gain, 32000 / max(1, audioop.max(buf, 2))))
 
 
+class StreamInterrupted(RuntimeError):
+    pass
+
+
 class Board:
     def __init__(self, link):
         self.link = link
@@ -71,7 +76,7 @@ class Board:
     def read(self, n=1):
         data = self.link.read(n)
         if len(data) != n:
-            raise RuntimeError("USB 傳輸逾時，請重新啟動程式。")
+            raise StreamInterrupted("USB 傳輸逾時，請重新啟動程式。")
         return data
 
     def set_volume(self, level):
@@ -104,7 +109,7 @@ class Board:
             while True:
                 tag = self.read()
                 if tag != b"A":
-                    raise RuntimeError("連續收音中斷，請確認已更新韌體。")
+                    raise StreamInterrupted("連續收音中斷，請確認已更新韌體。")
                 frame = self.read(FRAME)
                 count += 1
                 if count % 25 == 0:
@@ -160,27 +165,37 @@ def event(ws):
     return msg
 
 
-def configure(ws, voice):
+def configure(ws, voice, search=True):
     if event(ws)["type"] != "session.created":
         raise RuntimeError("未收到 session.created")
-    send(ws, "session.update", session={
+    session = {
         "type": "realtime", "output_modalities": ["audio"],
         "instructions": "你是台灣的語音聊天機器人。請用自然親切的台灣國語和台灣常用詞回答，預設一到三句。聽不清楚就請對方再說一次。",
         "audio": {"input": {"format": PCM, "turn_detection": None},
                   "output": {"format": PCM, "voice": voice}},
-    })
+    }
+    if search:
+        session["instructions"] += web_lookup.GUIDANCE
+        session["tools"] = [web_lookup.TOOL]
+        session["tool_choice"] = "auto"
+    send(ws, "session.update", session=session)
     while event(ws)["type"] != "session.updated":
         pass
 
 
-def answer(ws, frames):
+def answer(ws, frames, search=None):
     state = None
     for frame in frames:
         amplified = audioop.mul(frame, 2, 8)
         data, state = audioop.ratecv(amplified, 2, 1, 16000, 24000, state)
         send(ws, "input_audio_buffer.append", audio=base64.b64encode(data).decode())
     send(ws, "input_audio_buffer.commit")
+    yield from reply(ws, search)
+
+
+def reply(ws, search):
     send(ws, "response.create")
+    used = False
     state = None
     heard = False
     while True:
@@ -192,6 +207,27 @@ def answer(ws, frames):
             yield data
         elif msg["type"] == "response.done":
             result = msg["response"]
+            calls = [x for x in result.get("output", []) if x.get("type") == "function_call"]
+            if calls and result["status"] == "completed" and not used:
+                used = True
+                for n, call in enumerate(calls):
+                    output = {"error": "此輪無法再查詢"}
+                    if n == 0 and search and call.get("name") == "lookup_web":
+                        try:
+                            query = json.loads(call["arguments"])["query"]
+                        except (KeyError, ValueError, TypeError):
+                            query = None
+                        if isinstance(query, str) and 0 < len(query.strip()) <= 400:
+                            print("正在查詢網路資料…", flush=True)
+                            output = search(query.strip())
+                    send(ws, "conversation.item.create", item={
+                        "type": "function_call_output", "call_id": call["call_id"],
+                        "output": json.dumps(output, ensure_ascii=False),
+                    })
+                send(ws, "response.create", response={"tool_choice": "none"})
+                state = None
+                heard = False
+                continue
             if result["status"] != "completed" or not heard:
                 details = result.get("status_details") or {}
                 code = (details.get("error") or {}).get("code", result["status"])
@@ -238,12 +274,14 @@ def hands_free(board, ws):
     print("等候 AI 回答…", flush=True)
 
 
-def chat(board, key, push_to_talk):
+def chat(board, key, push_to_talk, search_enabled):
     model = os.getenv("OPENAI_REALTIME_MODEL", "gpt-realtime-2.1")
     url = "wss://api.openai.com/v1/realtime?" + urlencode({"model": model})
     with connect(url, additional_headers={"Authorization": "Bearer " + key},
                  open_timeout=15, close_timeout=3, compression=None) as ws:
-        configure(ws, os.getenv("OPENAI_REALTIME_VOICE", "marin"))
+        configure(ws, os.getenv("OPENAI_REALTIME_VOICE", "marin"), search_enabled)
+        search = (lambda query: web_lookup.lookup(query, key)) if search_enabled else None
+        print("自動網路搜尋已啟用" if search_enabled else "網路搜尋已關閉", flush=True)
         mode = "按住 BOOT 說話" if push_to_talk else "免按鍵模式，請直接說話"
         print(f"{model} 已連線。{mode}。Ctrl+C 結束。", flush=True)
         while True:
@@ -256,7 +294,7 @@ def chat(board, key, push_to_talk):
                 frames = board.capture()
             else:
                 frames = hands_free(board, ws)
-            board.play(speech_gain(answer(ws, frames)))
+            board.play(speech_gain(answer(ws, frames, search)))
             if not push_to_talk:
                 time.sleep(.25)  # let loudspeaker reverberation decay
             print("可以繼續說話。", flush=True)
@@ -269,6 +307,7 @@ def main():
     group.add_argument("--offline", action="store_true")
     group.add_argument("--setup", action="store_true")
     group.add_argument('--push-to-talk', action='store_true')
+    parser.add_argument('--no-search', action='store_true')
     args = parser.parse_args()
     load_dotenv(ENV, interpolate=False)
     if args.setup:
@@ -281,22 +320,29 @@ def main():
     key = os.getenv("OPENAI_API_KEY", "").strip()
     if not args.offline and not key:
         raise SystemExit("尚未設定 API Key。請先執行 robot.cmd --setup。")
-    with serial.Serial(args.port, 115200, timeout=2, write_timeout=2) as link:
-        board = Board(link)
-        board.set_volume(args.volume)
-        print(f"USB 播放音量 {args.volume}/4")
-        if args.offline:
-            print("離線測試，請說話 3 秒。", flush=True)
-            data = b"".join(board.capture(True))
-            if len(data) != 150 * FRAME:
-                raise RuntimeError("錄音不完整")
-            print("PCM bytes:", len(data), "RMS:", audioop.rms(data, 2))
-            board.play([audioop.mul(data, 2, 8)])
-            print("離線回放完成。")
-        else:
-            chat(board, key, args.push_to_talk)
-        link.write(b"Q")
-
+    for attempt in range(3):
+        try:
+            with serial.Serial(args.port, 115200, timeout=2, write_timeout=2) as link:
+                board = Board(link)
+                board.set_volume(args.volume)
+                print(f"USB 播放音量 {args.volume}/4")
+                if args.offline:
+                    print("離線測試，請說話 3 秒。", flush=True)
+                    data = b"".join(board.capture(True))
+                    if len(data) != 150 * FRAME:
+                        raise RuntimeError("錄音不完整")
+                    print("PCM bytes:", len(data), "RMS:", audioop.rms(data, 2))
+                    board.play([audioop.mul(data, 2, 8)])
+                    print("離線回放完成。")
+                else:
+                    chat(board, key, args.push_to_talk, not args.no_search)
+                link.write(b"Q")
+            return
+        except (StreamInterrupted, serial.SerialException):
+            if args.offline or attempt == 2:
+                raise
+            print("USB 中斷，重新連線並開始新對話，不重送上一輪。", flush=True)
+            time.sleep(2)
 
 if __name__ == "__main__":
     try:
