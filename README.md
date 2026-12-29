@@ -1,19 +1,42 @@
 # esp32-台灣對話機器人
 
-以 ESP32-S3 和 Arduino 開發的語音對話機器人。目前已完成 I2S 麥克風與喇叭測試，尚未整合線上對話服務。
+ESP32-S3 負責麥克風與喇叭，Windows 電腦透過 USB 連接開發板，並經由 WebSocket 連線至 [OpenAI Realtime API](https://developers.openai.com/api/docs/guides/realtime-conversations)。預設模型為 gpt-realtime-2.1，使用 marin 合成語音，以台灣國語簡短回答。這一版需要電腦常駐，尚未提供 Wi-Fi 獨立連線。
 
-此程式只做本機測試，不連網。開機後等待指令，沒有自動播音。測試前接好喇叭，請勿將耳朵靠近喇叭。
+## 啟動語音對話
 
-## 測試
+請在專案根目錄使用 PowerShell，先關閉會占用 COM7 的序列監控視窗。已安裝環境及燒錄韌體的電腦可從第二步開始。
+
+1. 新電腦先安裝 Python 3.12、Arduino CLI、ESP32 Arduino Core 3.3.11，再執行下方指令。COM7 請依實際裝置調整。
+
+   ```powershell
+   python -m venv .venv
+   .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+   arduino-cli compile --jobs 4 VoiceRobot
+   arduino-cli upload -p COM7 VoiceRobot
+   ```
+
+2. 執行 `.\robot.cmd --setup`，在本機隱藏輸入提示貼上 OpenAI API Key 並按 Enter。金鑰會以明文存入已被 Git 忽略的 .env，請妥善保管。也可以直接使用 OPENAI_API_KEY 環境變數，環境變數優先於檔案。可調整的模型和聲音設定見 .env.example。
+3. 執行 `.\robot.cmd` 或 `.\robot.cmd --port COM7`。看到已連線後再按住 BOOT 說話，放開後等候回答。開機或重置時不要按住 BOOT。每次最長錄音 12 秒，播放期間不收音。按 Ctrl+C 結束，重開時建立新對話。
+4. 線上模式將按鍵錄下的音訊傳至 OpenAI，會產生 API 用量。請告知使用者聽到的是 AI 合成語音。若模型無權限，請確認專案的模型存取權限與計費狀態。
+
+## 離線驗證
+
+- `.\robot.cmd --offline` 會立即錄製 3 秒並回放，使用 USB 傳輸，不傳雲端。此模式不需要金鑰。
+- `.\.venv\Scripts\python.exe -m unittest -v` 使用本機 WebSocket 模擬兩輪回覆，不需要開發板或金鑰。
+- 板端傳輸為單聲道 16 kHz PCM16，電腦轉為 24 kHz 後送往 Realtime，音訊回覆則轉回 16 kHz。錄音和回答不寫入本機檔案。
+
+## 板端硬體測試
+
+單獨執行以下指令時不會連網。測試前接好喇叭，請勿將耳朵靠近喇叭。
 
 在專案根目錄開啟 PowerShell。先關閉占用 COM7 的序列監控視窗。每次執行 Python 工具都會重置開發板。
 
 | 指令 | 功能 |
 |---|---|
-| `python audio_check.py m` | 量測左右聲道 RMS。可比較安靜和說話時的數值 |
-| `python audio_check.py t` | 播放 750 Hz 和 1250 Hz，檢查麥克風回收的訊號 |
-| `python audio_check.py l` | 看到 Speak now 後說話 3 秒，從左聲道錄音並回放。末字是小寫 L |
-| `python audio_check.py r` | 同上，改用右聲道 |
+| `.\.venv\Scripts\python.exe audio_check.py m` | 量測左右聲道 RMS。可比較安靜和說話時的數值 |
+| `.\.venv\Scripts\python.exe audio_check.py t` | 播放 750 Hz 和 1250 Hz，檢查麥克風回收的訊號 |
+| `.\.venv\Scripts\python.exe audio_check.py l` | 看到 Speak now 後說話 3 秒，從左聲道錄音並回放。末字是小寫 L |
+| `.\.venv\Scripts\python.exe audio_check.py r` | 同上，改用右聲道 |
 
 也可在 Arduino 序列監控視窗選 115200，傳送單一字母 m、t、l 或 r。錄音只存放於 PSRAM。Python 需要 pyserial 3.5，COM 埠變動時可加 `--port COM8` 指定。
 

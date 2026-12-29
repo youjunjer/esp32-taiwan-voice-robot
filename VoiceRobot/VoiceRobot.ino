@@ -79,6 +79,7 @@ bool playbackTest(int ch) {
 }
 
 void setup() {
+  Serial.setRxBufferSize(8192);
   Serial.begin(115200);
   delay(500);
   Serial.printf("Flash=%u PSRAM=%u\n", ESP.getFlashChipSize(), ESP.getPsramSize());
@@ -93,6 +94,14 @@ void setup() {
 void loop() {
   if (!ready || !Serial.available()) { delay(10); return; }
   int cmd = Serial.read();
+  if (cmd == 'v') {
+    Serial.println("USB-VOICE-1");
+    voiceBridge();
+    Serial.flush();
+    Serial.updateBaudRate(115200);
+    Serial.setTimeout(1000);
+    return;
+  }
   bool ok;
   if (cmd == 't') ok = measure(0) && measure(750) && measure(1250) && measure(0);
   else if (cmd == 'm') ok = measure(0);
@@ -101,4 +110,49 @@ void loop() {
   memset(outputFrame, 0, sizeof(outputFrame));
   for (int i = 0; i < 12; ++i) if (!sendFrame()) ok = false;
   Serial.println(ok ? "DONE" : "AUDIO ERROR");
+}
+
+// USB bridge. One packet is 20 ms mono PCM16LE at 16 kHz.
+// A host poll is required before BOOT can start a recording.
+void voiceBridge() {
+  Serial.flush();
+  Serial.updateBaudRate(460800);
+  Serial.setTimeout(500);
+  pinMode(0, INPUT_PULLUP);
+  bool armed = true;
+  uint32_t last = millis();
+  int16_t mono[N];
+  while (millis() - last < 90000) {
+    if (!Serial.available()) { delay(1); continue; }
+    int op = Serial.read();
+    last = millis();
+    if (op == 'Q') break;
+    if (op == '?') {
+      bool down = digitalRead(0) == LOW;
+      if (!down) armed = true;
+      Serial.write(down && armed ? 'B' : '.');
+    } else if (op == 'M' || op == 'F') {
+      armed = false;
+      // Discard stale DMA frames before taking new samples.
+      for (int i = 0; i < 6; ++i) if (!receiveFrame()) return;
+      for (int block = 0; block < (op == 'F' ? 150 : 600); ++block) {
+        if (op == 'M' && block >= 10 && digitalRead(0) == HIGH) break;
+        if (!receiveFrame()) return;
+        for (int i = 0; i < N; ++i) mono[i] = samples[2*i] >> 16;
+        Serial.write('A');
+        Serial.write((uint8_t*)mono, sizeof(mono));
+      }
+      Serial.write('E');
+    } else if (op == 'P') {
+      if (Serial.readBytes((char*)mono, sizeof(mono)) != sizeof(mono)) return;
+      for (int i = 0; i < N; ++i)
+        outputFrame[i*2] = outputFrame[i*2+1] = mono[i] / 8;
+      if (!sendFrame()) return;
+      Serial.write('K');
+    } else if (op == 'D') {
+      memset(outputFrame, 0, sizeof(outputFrame));
+      for (int i = 0; i < 6; ++i) if (!sendFrame()) return;
+      Serial.write('K');
+    } else return;
+  }
 }
