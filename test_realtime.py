@@ -6,10 +6,29 @@ import unittest
 
 from websockets.sync.server import serve
 from websockets.sync.client import connect
-from realtime import PCM, answer, configure, send, speech_gain
+from realtime import PCM, answer, configure, send, speech_gain, speech_turn
 
 
 class RealtimeTest(unittest.TestCase):
+    def test_local_detection(self):
+        class Detector:
+            def is_speech(self, data, rate):
+                return any(data)
+
+        silent = bytes(640)
+        voice = b"\x80\x00" * 320
+        def turn(frames):
+            return list(speech_turn(frames, Detector(), lambda: True))
+
+        # Reject a short burst, retain onset, allow a pause, then end the turn.
+        prefix = [voice]*3 + [silent]*50
+        words = [voice]*10 + [silent]*15 + [voice]*20
+        output = turn(prefix + words + [silent]*40)
+        self.assertEqual(output, [silent]*11 + words + [silent]*33)
+        self.assertEqual(len(turn([voice]*1100)), 1000)
+        with self.assertRaises(RuntimeError):
+            next(speech_turn([silent]*100, Detector(), lambda: True))
+
     def test_speech_gain(self):
         from array import array
         data = array("h", [0]*320 + [1000]*6400 + [32767, -32768]*161).tobytes()

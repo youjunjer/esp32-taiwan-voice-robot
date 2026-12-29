@@ -149,6 +149,23 @@ void voiceBridge() {
       bool down = digitalRead(0) == LOW;
       if (!down) armed = true;
       Serial.write(down && armed ? 'B' : '.');
+    } else if (op == 'S') {
+      // Stream only while the local client renews its two-second lease.
+      for (int i = 0; i < 6; ++i) if (!receiveFrame()) return;
+      bool stop = false;
+      while (!stop && millis() - last < 2000) {
+        while (Serial.available()) {
+          int control = Serial.read();
+          if (control == 'H') last = millis();
+          else { stop = true; break; }
+        }
+        if (stop) break;
+        if (!receiveFrame()) return;
+        for (int i = 0; i < N; ++i) mono[i] = samples[2*i] >> 16;
+        Serial.write('A');
+        Serial.write((uint8_t*)mono, sizeof(mono));
+      }
+      Serial.write('E');
     } else if (op == 'M' || op == 'F') {
       armed = false;
       // Discard stale DMA frames before taking new samples.

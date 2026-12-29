@@ -1,6 +1,9 @@
 """ESP32-S3 USB to OpenAI Realtime. No audio or conversations are saved."""
 import argparse
 from array import array
+from collections import deque
+from contextlib import closing
+import webrtcvad
 import math
 import audioop
 import base64
@@ -94,6 +97,33 @@ class Board:
             yield self.read(FRAME)
         raise RuntimeError("錄音封包錯誤")
 
+    def stream(self):
+        self.link.write(b"S")
+        count = 0
+        try:
+            while True:
+                tag = self.read()
+                if tag != b"A":
+                    raise RuntimeError("連續收音中斷，請確認已更新韌體。")
+                frame = self.read(FRAME)
+                count += 1
+                if count % 25 == 0:
+                    self.link.write(b"H")
+                yield frame
+        finally:
+            self.link.write(b"X")
+        # The host may already have one or more microphone packets buffered.
+
+    def drain(self):
+        for _ in range(110):
+            tag = self.read()
+            if tag == b"E":
+                return
+            if tag != b"A":
+                break
+            self.read(FRAME)
+        raise RuntimeError("無法結束收音")
+
     def play(self, chunks):
         pending = 0
         buf = bytearray()
@@ -169,30 +199,76 @@ def answer(ws, frames):
             return
 
 
-def chat(board, key):
+def speech_turn(frames, vad, connected):
+    """Gate locally, retaining at most 320 ms of pre-roll. Frames are 20 ms."""
+    history = deque(maxlen=16)
+    votes = deque(maxlen=8)
+    active = False
+    quiet = 0
+    noise = 18.0
+    for frame in frames:
+        if not connected():
+            raise RuntimeError("連線已結束，請重啟程式。")
+        rms = audioop.rms(frame, 2)
+        speech = vad.is_speech(audioop.mul(frame, 2, 8), 16000)
+        if not active:
+            if not speech:
+                noise += 0.03 * (min(rms, 150) - noise)
+            history.append(frame)
+            votes.append(speech and rms >= max(32, 1.8 * noise))
+            if sum(votes) < 5:
+                continue
+            active = True
+            remaining = 1000 - len(history)
+            print("偵測到人聲，收音中…", flush=True)
+            yield from history
+            continue
+        quiet = 0 if speech and rms >= max(20, noise * 1.2) else quiet + 1
+        yield frame
+        remaining -= 1
+        if quiet >= 33 or remaining <= 0:
+            return
+    raise RuntimeError("麥克風串流意外結束")
+
+
+def hands_free(board, ws):
+    with closing(board.stream()) as frames:
+        yield from speech_turn(frames, webrtcvad.Vad(2), lambda: ws.close_code is None)
+    board.drain()
+    print("等候 AI 回答…", flush=True)
+
+
+def chat(board, key, push_to_talk):
     model = os.getenv("OPENAI_REALTIME_MODEL", "gpt-realtime-2.1")
     url = "wss://api.openai.com/v1/realtime?" + urlencode({"model": model})
     with connect(url, additional_headers={"Authorization": "Bearer " + key},
                  open_timeout=15, close_timeout=3, compression=None) as ws:
         configure(ws, os.getenv("OPENAI_REALTIME_VOICE", "marin"))
-        print(f"{model} 已連線。按住 BOOT 說話，放開後等候回答。Ctrl+C 結束。")
+        mode = "按住 BOOT 說話" if push_to_talk else "免按鍵模式，請直接說話"
+        print(f"{model} 已連線。{mode}。Ctrl+C 結束。", flush=True)
         while True:
-            while not board.pressed():
-                if ws.close_code is not None:
-                    raise RuntimeError("連線已結束，請重啟程式。")
-                time.sleep(.04)
-            print("收音中…")
-            board.play(speech_gain(answer(ws, board.capture())))
-            print("可以繼續說話。")
-
+            if push_to_talk:
+                while not board.pressed():
+                    if ws.close_code is not None:
+                        raise RuntimeError("連線已結束，請重啟程式。")
+                    time.sleep(.04)
+                print("收音中…")
+                frames = board.capture()
+            else:
+                frames = hands_free(board, ws)
+            board.play(speech_gain(answer(ws, frames)))
+            if not push_to_talk:
+                time.sleep(.25)  # let loudspeaker reverberation decay
+            print("可以繼續說話。", flush=True)
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", default="COM7")
-    parser.add_argument("--volume", type=int, choices=range(1, 5), default=2)
+    parser.add_argument("--volume", type=int, choices=range(1, 5), default=4)
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--offline", action="store_true")
     group.add_argument("--setup", action="store_true")
+    group.add_argument('--push-to-talk', action='store_true')
     args = parser.parse_args()
     load_dotenv(ENV, interpolate=False)
     if args.setup:
@@ -218,7 +294,7 @@ def main():
             board.play([audioop.mul(data, 2, 8)])
             print("離線回放完成。")
         else:
-            chat(board, key)
+            chat(board, key, args.push_to_talk)
         link.write(b"Q")
 
 
