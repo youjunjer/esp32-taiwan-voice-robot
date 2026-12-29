@@ -45,7 +45,7 @@ def run(port, command):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["m","t","l","r"], default="m", nargs="?")
+    parser.add_argument("command", choices=["m","t","l","r","c"], default="m", nargs="?")
     parser.add_argument("--port", default="COM7")
     args = parser.parse_args()
     run(args.port, args.command)

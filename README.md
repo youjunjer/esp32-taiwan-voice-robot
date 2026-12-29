@@ -21,7 +21,9 @@ ESP32-S3 負責麥克風與喇叭，Windows 電腦透過 USB 連接開發板，�
 
 ## 播放音量
 
-更新韌體後，預設 USB 播放音量為第 2 級，振幅為原版的兩倍（約 +6 dB）。執行 `.\robot.cmd --volume 1` 可恢復原音量，或用 `.\robot.cmd --volume 3` 再提高一級。可選 1 到 4 級，從低音量開始試聽。此設定只影響 USB 對話及離線回放，麥克風與板端測試音維持原設定。
+執行 `.\robot.cmd --volume 4` 使用最高音量。USB 播放第 1 到 4 級的振幅分別為 12.5%、25%、50%、100%，預設第 2 級。第 4 級相較舊版最高設定提高約 6 dB。先從低音量開始試聽。此設定不影響麥克風與板端測試音。
+
+線上語音回覆以 20 毫秒為單位調整增益，較弱的語音最多放大兩倍，峰值以軟限幅控制在 32000 以內。此處的百分比是處理後送至 I2S 的數位振幅比例，實際音量也受擴大器、供電及喇叭影響。
 
 ## 離線驗證
 
@@ -38,11 +40,12 @@ ESP32-S3 負責麥克風與喇叭，Windows 電腦透過 USB 連接開發板，�
 | 指令 | 功能 |
 |---|---|
 | `.\.venv\Scripts\python.exe audio_check.py m` | 量測左右聲道 RMS。可比較安靜和說話時的數值 |
+| `.\.venv\Scripts\python.exe audio_check.py c` | 依序測試左、右、雙聲道輸出，比較各段麥克風 channel=L 的 A1250 值與背景 |
 | `.\.venv\Scripts\python.exe audio_check.py t` | 播放 750 Hz 和 1250 Hz，檢查麥克風回收的訊號 |
 | `.\.venv\Scripts\python.exe audio_check.py l` | 看到 Speak now 後說話 3 秒，從左聲道錄音並回放。末字是小寫 L |
 | `.\.venv\Scripts\python.exe audio_check.py r` | 同上，改用右聲道 |
 
-也可在 Arduino 序列監控視窗選 115200，傳送單一字母 m、t、l 或 r。錄音只存放於 PSRAM。Python 需要 pyserial 3.5，COM 埠變動時可加 `--port COM8` 指定。
+也可在 Arduino 序列監控視窗選 115200，傳送單一字母 m、t、c、l 或 r。錄音只存放於 PSRAM。Python 需要 pyserial 3.5，COM 埠變動時可加 `--port COM8` 指定。
 
 測試以 16 kHz 取樣，輸入為雙聲道 32 位元，取每聲道高 16 位元分析，輸出為雙聲道 16 位元。DETECTED 表示兩個音的對應頻率振幅各自達到背景與另一段測試音中同頻振幅的至少 4 倍，分母下限為 1。INCONCLUSIVE 表示未達此條件，請再用錄音回放確認。未使用的聲道接近零屬正常。
 

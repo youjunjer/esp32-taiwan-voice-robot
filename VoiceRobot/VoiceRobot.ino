@@ -31,11 +31,18 @@ float magnitude(int channel, int hz) {
 }
 
 bool measure(int hz) {
+  return measureOutput(hz, 3);
+}
+
+// bit 0 = left I2S slot, bit 1 = right I2S slot
+bool measureOutput(int hz, int mask) {
   double power[2] = {}, low[2] = {}, high[2] = {};
   for (int block = 0; block < 40; ++block) {
     for (int i = 0; i < N; ++i) {
       float gain = block == 0 ? float(i)/N : block == 39 ? float(N-1-i)/N : 1;
-      outputFrame[2*i] = outputFrame[2*i+1] = 2100 * gain * sinf(TWO_PI * hz * i / RATE);
+      int16_t tone = 2100 * gain * sinf(TWO_PI * hz * i / RATE);
+      outputFrame[2*i] = (mask & 1) ? tone : 0;
+      outputFrame[2*i+1] = (mask & 2) ? tone : 0;
     }
     if (!sendFrame() || !receiveFrame()) return false;
     if (block < 20) continue; // allow both DMA queues to settle
@@ -88,7 +95,7 @@ void setup() {
   amp.setPins(AMP_BCLK, AMP_WS, AMP_DATA);
   ready = mic.begin(I2S_MODE_STD, RATE, I2S_DATA_BIT_WIDTH_32BIT, I2S_SLOT_MODE_STEREO)
        && amp.begin(I2S_MODE_STD, RATE, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO);
-  Serial.println(ready ? "READY t=tones m=meter l/r=record and play" : "I2S INIT ERROR");
+  Serial.println(ready ? "READY c=channels t=tones m=meter l/r=record and play" : "I2S INIT ERROR");
 }
 
 void loop() {
@@ -104,6 +111,13 @@ void loop() {
   }
   bool ok;
   if (cmd == 't') ok = measure(0) && measure(750) && measure(1250) && measure(0);
+  else if (cmd == 'c') {
+    ok = measure(0);
+    for (int mask = 1; ok && mask <= 3; ++mask) {
+      Serial.printf("output=%s\n", mask == 1 ? "L" : mask == 2 ? "R" : "L+R");
+      ok = measureOutput(1250, mask) && measure(0);
+    }
+  }
   else if (cmd == 'm') ok = measure(0);
   else if (cmd == 'l' || cmd == 'r') ok = playbackTest(cmd == 'r');
   else return;
@@ -120,7 +134,7 @@ void voiceBridge() {
   Serial.setTimeout(500);
   pinMode(0, INPUT_PULLUP);
   bool armed = true;
-  int playbackGain = 2;  // 2x original USB volume (+6 dB)
+  int playbackGain = 2;  // levels 1..4 give 1/8, 1/4, 1/2, unity
   uint32_t last = millis();
   int16_t mono[N];
   while (millis() - last < 90000) {
@@ -129,7 +143,7 @@ void voiceBridge() {
     last = millis();
     if (op == 'Q') break;
     if (op >= '1' && op <= '4') {
-      playbackGain = op - '0';
+      playbackGain = 1 << (op - '1');
       Serial.write('K');
     } else if (op == '?') {
       bool down = digitalRead(0) == LOW;

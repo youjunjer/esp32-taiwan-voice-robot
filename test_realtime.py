@@ -6,10 +6,23 @@ import unittest
 
 from websockets.sync.server import serve
 from websockets.sync.client import connect
-from realtime import PCM, answer, configure, send
+from realtime import PCM, answer, configure, send, speech_gain
 
 
 class RealtimeTest(unittest.TestCase):
+    def test_speech_gain(self):
+        from array import array
+        data = array("h", [0]*320 + [1000]*6400 + [32767, -32768]*161).tobytes()
+        out = b"".join(speech_gain([data[:124], data[124:]]))
+        self.assertEqual(out, b"".join(speech_gain([data])))
+        samples = array("h", out)
+        self.assertEqual(len(out), len(data))
+        self.assertEqual(max(samples[:320]), 0)
+        self.assertGreater(samples[6719], 1800)
+        self.assertLessEqual(max(map(abs, samples)), 32000)
+        self.assertGreater(samples[6720], 0)
+        self.assertLess(samples[6721], 0)
+
     def test_two_turns(self):
         finished = threading.Event()
 

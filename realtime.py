@@ -1,5 +1,7 @@
 """ESP32-S3 USB to OpenAI Realtime. No audio or conversations are saved."""
 import argparse
+from array import array
+import math
 import audioop
 import base64
 import getpass
@@ -17,6 +19,31 @@ from websockets.exceptions import WebSocketException
 ENV = Path(__file__).with_name(".env")
 FRAME = 640
 PCM = {"type": "audio/pcm", "rate": 24000}
+
+
+def speech_gain(chunks):
+    """Process 20 ms PCM16 frames independently of WebSocket chunk boundaries."""
+    gain = 1.0
+    buf = bytearray()
+    for chunk in chunks:
+        buf.extend(chunk)
+        while len(buf) >= FRAME:
+            frame = array("h", buf[:FRAME])
+            del buf[:FRAME]
+            rms = audioop.rms(frame, 2)
+            # Don't raise the gain during pauses. Reduce it quickly on loud speech.
+            target = min(2.0, max(1.0, 4800 / rms)) if rms >= 180 else 1.0
+            end = gain + (target - gain) * (0.65 if target < gain else 0.1)
+            for i, sample in enumerate(frame):
+                value = sample * (gain + (end - gain) * (i + 1) / len(frame))
+                if abs(value) > 24000:
+                    peak = 24000 + 8000 * math.tanh((abs(value) - 24000) / 8000)
+                    value = math.copysign(peak, value)
+                frame[i] = round(value)
+            gain = end
+            yield frame.tobytes()
+    if buf:
+        yield audioop.mul(buf, 2, min(gain, 32000 / max(1, audioop.max(buf, 2))))
 
 
 class Board:
@@ -155,7 +182,7 @@ def chat(board, key):
                     raise RuntimeError("連線已結束，請重啟程式。")
                 time.sleep(.04)
             print("收音中…")
-            board.play(answer(ws, board.capture()))
+            board.play(speech_gain(answer(ws, board.capture())))
             print("可以繼續說話。")
 
 
