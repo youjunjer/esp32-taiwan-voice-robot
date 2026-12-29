@@ -2,6 +2,16 @@
 
 ESP32-S3 負責麥克風與喇叭，Windows 電腦透過 USB 連接開發板，並經由 WebSocket 連線至 [OpenAI Realtime API](https://developers.openai.com/api/docs/guides/realtime-conversations)。預設模型為 gpt-realtime-2.1，使用 marin 合成語音，以台灣國語簡短回答。這一版需要電腦常駐，尚未提供 Wi-Fi 獨立連線。
 
+## 專案進度與教學計畫
+
+| 文件 | 內容 |
+|---|---|
+| [目前成果與實測紀錄](docs/status.md) | 系統架構、可操作功能、實驗數據、重現步驟及限制 |
+| [完整教學計畫](docs/curriculum.md) | 9 篇、31 章、92 個規劃範例、授課時數與驗收方式 |
+| [TFT 表情與後續開發](docs/roadmap.md) | 表情設計、畫面與語音同步、硬體規劃、後續專題 |
+
+目前可使用免按鍵對話、網路搜尋與動態 RGB 燈效。TFT 顯示及各章獨立教材仍在規劃中。
+
 ## 啟動語音對話
 
 請在專案根目錄使用 PowerShell，先關閉會占用 COM7 的序列監控視窗。已安裝環境及燒錄韌體的電腦可從第二步開始。
