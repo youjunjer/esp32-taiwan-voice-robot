@@ -1,18 +1,18 @@
-# esp32-台灣對話機器人
+# ESP32-S3 台灣 AI 語音對話機器人｜3 小時速成班
 
-ESP32-S3 負責麥克風與喇叭，Windows 電腦透過 USB 連接開發板，並經由 WebSocket 連線至 [OpenAI Realtime API](https://developers.openai.com/api/docs/guides/realtime-conversations)。預設模型為 gpt-realtime-2.1，使用 marin 合成語音，以台灣國語簡短回答。這一版需要電腦常駐，尚未提供 Wi-Fi 獨立連線。
+**180 分鐘完成一台能聽、能回答、能查資料的語音機器人。** 從三秒錄音回放開始，接著用 BOOT 按鍵進行第一輪 AI 對話，最後切換成免按鍵模式，觀察燈號並驗證網路搜尋結果。
 
-## 專案進度與教學計畫
+**[開始上課：180 分鐘實作講義](docs/workshop-3h.md)** · [完整課程與 92 個規劃範例](https://github.com/youjunjer/esp32-taiwan-voice-robot/blob/main/docs/curriculum.md)
 
-| 文件 | 內容 |
+| 時段 | 作品進度 |
 |---|---|
-| [目前成果與實測紀錄](docs/status.md) | 系統架構、可操作功能、實驗數據、重現步驟及限制 |
-| [完整教學計畫](docs/curriculum.md) | 9 篇、31 章、92 個規劃範例、授課時數與驗收方式 |
-| [TFT 表情與後續開發](docs/roadmap.md) | 表情設計、畫面與語音同步、硬體規劃、後續專題 |
+| 第 1 小時 | 找到序列埠，測試麥克風和喇叭，聽見自己的錄音 |
+| 第 2 小時 | 完成按鍵對話，切換免按鍵模式，觀察收音與播放燈號 |
+| 第 3 小時 | 搜尋公開資料、核對來源，分組展示作品 |
 
-目前可使用免按鍵對話、網路搜尋與動態 RGB 燈效。TFT 顯示及各章獨立教材仍在規劃中。
+課堂使用預先燒錄的 ESP32-S3 與 Windows 電腦，透過 USB 連接。離線錄音不用金鑰，線上對話與搜尋需有可用的 OpenAI API 額度。實作使用板載 WS2812B，TFT 表情留作延伸專題。
 
-## 啟動語音對話
+## 課前安裝與操作參考
 
 請在專案根目錄使用 PowerShell，先關閉會占用 COM7 的序列監控視窗。已安裝環境及燒錄韌體的電腦可從第二步開始。
 
