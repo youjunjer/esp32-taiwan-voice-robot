@@ -44,6 +44,11 @@ class Board:
             raise RuntimeError("USB 傳輸逾時，請重新啟動程式。")
         return data
 
+    def set_volume(self, level):
+        self.link.write(str(level).encode("ascii"))
+        if self.read() != b"K":
+            raise RuntimeError("音量設定失敗，請確認韌體版本。")
+
     def pressed(self):
         self.link.write(b"?")
         state = self.read()
@@ -157,6 +162,7 @@ def chat(board, key):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", default="COM7")
+    parser.add_argument("--volume", type=int, choices=range(1, 5), default=2)
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--offline", action="store_true")
     group.add_argument("--setup", action="store_true")
@@ -174,6 +180,8 @@ def main():
         raise SystemExit("尚未設定 API Key。請先執行 robot.cmd --setup。")
     with serial.Serial(args.port, 115200, timeout=2, write_timeout=2) as link:
         board = Board(link)
+        board.set_volume(args.volume)
+        print(f"USB 播放音量 {args.volume}/4")
         if args.offline:
             print("離線測試，請說話 3 秒。", flush=True)
             data = b"".join(board.capture(True))

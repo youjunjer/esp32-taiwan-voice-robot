@@ -120,6 +120,7 @@ void voiceBridge() {
   Serial.setTimeout(500);
   pinMode(0, INPUT_PULLUP);
   bool armed = true;
+  int playbackGain = 2;  // 2x original USB volume (+6 dB)
   uint32_t last = millis();
   int16_t mono[N];
   while (millis() - last < 90000) {
@@ -127,7 +128,10 @@ void voiceBridge() {
     int op = Serial.read();
     last = millis();
     if (op == 'Q') break;
-    if (op == '?') {
+    if (op >= '1' && op <= '4') {
+      playbackGain = op - '0';
+      Serial.write('K');
+    } else if (op == '?') {
       bool down = digitalRead(0) == LOW;
       if (!down) armed = true;
       Serial.write(down && armed ? 'B' : '.');
@@ -146,7 +150,7 @@ void voiceBridge() {
     } else if (op == 'P') {
       if (Serial.readBytes((char*)mono, sizeof(mono)) != sizeof(mono)) return;
       for (int i = 0; i < N; ++i)
-        outputFrame[i*2] = outputFrame[i*2+1] = mono[i] / 8;
+        outputFrame[i*2] = outputFrame[i*2+1] = mono[i] * playbackGain / 8;
       if (!sendFrame()) return;
       Serial.write('K');
     } else if (op == 'D') {
