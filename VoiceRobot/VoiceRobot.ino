@@ -2,22 +2,50 @@
 #include <ESP_I2S.h>
 #include <esp32-hal-rgb-led.h>
 
-// U7 WS2812B. Only write when the state changes, never per audio frame.
+// U7 WS2812B on GPIO48. All updates run on the Arduino loop task.
 constexpr int LED_PIN = 48;
 char ledState = 0;
+uint32_t ledStart, ledTick, lastAudio;
+uint8_t ledRGB[3] = {255, 255, 255};
+float envelope = 0;
+
+void renderLed(bool force) {
+  uint32_t now = millis();
+  if (!force && now - ledTick < 20) return;
+  ledTick = now;
+  uint32_t t = now - ledStart;
+  uint8_t r = 0, g = 0, b = 0;
+  switch (ledState) {
+    case 'G':
+      g = lroundf(13 - 9 * cosf(TWO_PI * (t % 3200) / 3200));
+      break;
+    case 'B': g = 3; b = 28; break;
+    case 'Y':
+      r = lroundf(18 - 12 * cosf(TWO_PI * (t % 1000) / 1000));
+      g = r / 2;
+      break;
+    case 'W':
+      if (t % 800 < 400) { r = 18; b = 24; }
+      break;
+    case 'C':
+      if (now - lastAudio > 100) envelope *= 0.8f;
+      r = 5 + lroundf(43 * envelope);
+      g = (r * 7 + 5) / 10;
+      b = (r * 4 + 5) / 10;
+      break;
+    case 'R': if (t % 500 < 250) r = 24; break;
+  }
+  if (ledRGB[0] == r && ledRGB[1] == g && ledRGB[2] == b) return;
+  ledRGB[0] = r; ledRGB[1] = g; ledRGB[2] = b;
+  rgbLedWrite(LED_PIN, r, g, b);
+}
 
 void indicate(char state) {
   if (state == ledState) return;
   ledState = state;
-  switch (state) {
-    case 'G': rgbLedWrite(LED_PIN, 0, 18, 0); break;    // ready
-    case 'B': rgbLedWrite(LED_PIN, 0, 3, 28); break;    // voice
-    case 'Y': rgbLedWrite(LED_PIN, 24, 10, 0); break;   // waiting
-    case 'W': rgbLedWrite(LED_PIN, 18, 0, 24); break;   // web
-    case 'C': rgbLedWrite(LED_PIN, 0, 18, 16); break;   // playback
-    case 'R': rgbLedWrite(LED_PIN, 22, 0, 0); break;    // error
-    default:  rgbLedWrite(LED_PIN, 0, 0, 0);
-  }
+  ledStart = millis();
+  envelope = 0;
+  renderLed(true);
 }
 
 // xiaozhi v1.5.6 bread-compact-wifi-lcd, separate I2S buses
@@ -120,6 +148,7 @@ void setup() {
 }
 
 void loop() {
+  renderLed(false);
   if (!ready || !Serial.available()) { delay(10); return; }
   int cmd = Serial.read();
   if (cmd == 'v') {
@@ -161,10 +190,12 @@ void voiceBridge() {
   uint32_t last = millis();
   int16_t mono[N];
   while (millis() - last < 90000) {
+    renderLed(false);
     if (!Serial.available()) { delay(1); continue; }
     int op = Serial.read();
     last = millis();
     if (op == 'Q') { indicate('O'); break; }
+    if (op == 'J') { Serial.write(ledRGB, 3); continue; }
     if (op == 'I') { Serial.write(ledState); continue; }
     if (op == 'W' || op == 'Y' || op == 'R') { indicate(op); continue; }
     if (op >= '1' && op <= '4') {
@@ -187,6 +218,7 @@ void voiceBridge() {
           else if (control == 'V') indicate('B');
           else { stop = true; break; }
         }
+        renderLed(false);
         if (stop) break;
         if (!receiveFrame()) return;
         for (int i = 0; i < N; ++i) mono[i] = samples[2*i] >> 16;
@@ -210,10 +242,19 @@ void voiceBridge() {
       indicate('Y');
       Serial.write('E');
     } else if (op == 'P') {
-      indicate('C');
       if (Serial.readBytes((char*)mono, sizeof(mono)) != sizeof(mono)) return;
-      for (int i = 0; i < N; ++i)
-        outputFrame[i*2] = outputFrame[i*2+1] = mono[i] * playbackGain / 8;
+      indicate('C');
+      uint32_t total = 0;
+      for (int i = 0; i < N; ++i) {
+        int sample = mono[i] * playbackGain / 8;
+        outputFrame[i*2] = outputFrame[i*2+1] = sample;
+        total += abs(sample);
+      }
+      // Mean absolute PCM amplitude, fast attack and slower decay.
+      float level = fminf(1.0f, total / (N * 5200.0f));
+      envelope += (level - envelope) * (level > envelope ? 0.7f : 0.18f);
+      lastAudio = millis();
+      renderLed(false);
       if (!sendFrame()) return;
       Serial.write('K');
     } else if (op == 'D') {
